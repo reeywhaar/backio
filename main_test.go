@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -112,5 +114,39 @@ func TestIncompleteNameCannotLookLikeAnArchive(t *testing.T) {
 				t.Errorf("temporary name %q does not start with a dot, so retention could match it", path)
 			}
 		}
+	}
+}
+
+// The proxy appends what it saw to X-Forwarded-For; everything before that, and X-Real-IP,
+// came from the caller, so only the last entry is the client's.
+func TestClientAddrIsTheLastForwardedEntry(t *testing.T) {
+	cases := []struct {
+		name     string
+		xff      []string
+		realIP   string
+		expected string
+	}{
+		{"no headers", nil, "", "10.0.0.5:41000"},
+		{"one entry", []string{"198.51.100.9"}, "", "198.51.100.9"},
+		{"a prefix the caller sent", []string{"1.2.3.4, 198.51.100.9"}, "", "198.51.100.9"},
+		{"over several header lines", []string{"1.2.3.4", "198.51.100.9"}, "", "198.51.100.9"},
+		{"x-real-ip is not read", nil, "1.2.3.4", "10.0.0.5:41000"},
+		{"x-real-ip doesn't beat the chain", []string{"198.51.100.9"}, "1.2.3.4", "198.51.100.9"},
+		{"an empty last entry", []string{"1.2.3.4, "}, "", "10.0.0.5:41000"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/backup", nil)
+			r.RemoteAddr = "10.0.0.5:41000"
+			for _, v := range c.xff {
+				r.Header.Add("X-Forwarded-For", v)
+			}
+			if c.realIP != "" {
+				r.Header.Set("X-Real-IP", c.realIP)
+			}
+			if got := clientAddr(r); got != c.expected {
+				t.Errorf("clientAddr() = %q, want %q", got, c.expected)
+			}
+		})
 	}
 }

@@ -137,17 +137,16 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// clientAddr returns the originating client address, preferring proxy-forwarded
-// headers (X-Forwarded-For, X-Real-IP) and falling back to r.RemoteAddr.
+// clientAddr returns the client's address for the log: the last entry of X-Forwarded-For,
+// the one the proxy in front wrote, else r.RemoteAddr. Entries before the last are whatever
+// the caller sent, and so is X-Real-IP, which Caddy doesn't set and passes on as it came:
+// reading either would let anyone pick the address the log shows.
 func clientAddr(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		// X-Forwarded-For may be a comma-separated list; the first entry is the
-		// original client.
-		first, _, _ := strings.Cut(xff, ",")
-		return strings.TrimSpace(first)
-	}
-	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
-		return xrip
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		hops := strings.Split(xff[len(xff)-1], ",")
+		if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
+			return last
+		}
 	}
 	return r.RemoteAddr
 }
